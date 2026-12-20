@@ -30,6 +30,14 @@ function indexPlayer(player) {
     }
 }
 
+
+function normalizeName(name) {
+    return String(name || '')
+        .normalize('NFKD')
+        .replace(/\p{M}/gu, '')
+        .toLowerCase();
+}
+
 app.get('/search', (req, res) => {
     const q = String(req.query.name || '')
         .trim().toLowerCase();
@@ -41,7 +49,7 @@ app.get('/search', (req, res) => {
     }
 
     const results = [...players.values()]
-        .filter(p => p.name.toLowerCase().includes(q))
+        .filter(p => normalizeName(p.name).includes(normalizeName(q)))
         .sort((a, b) => b.trophies - a.trophies)
         .slice(0, 30);
 
