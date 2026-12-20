@@ -12,6 +12,49 @@ app.get('/', (req, res) => {
   });
 });
 
+
+const players = new Map();
+
+function indexPlayer(player) {
+    if (!player || !player.tag || !player.name) return;
+
+    players.set(player.tag, {
+        tag: player.tag,
+        name: player.name,
+        trophies: player.trophies ?? 0,
+        clan: player.clan?.name ?? null
+    });
+
+    if (players.size > 50000) {
+        players.delete(players.keys().next().value);
+    }
+}
+
+app.get('/search', (req, res) => {
+    const q = String(req.query.name || '')
+        .trim().toLowerCase();
+
+    if (q.length < 2 || q.length > 100) {
+        return res.status(400).json({
+            error: 'Enter a valid player name'
+        });
+    }
+
+    const results = [...players.values()]
+        .filter(p => p.name.toLowerCase().includes(q))
+        .sort((a, b) => b.trophies - a.trophies)
+        .slice(0, 30);
+
+    res.json({
+        totalIndexed: players.size,
+        results
+    });
+});
+
+app.get('/index/status', (req, res) => {
+    res.json({ players: players.size });
+});
+
 async function getPlayer(req, res, suffix = '') {
   const tag = req.params.tag
     .replace(/^#/, '').toUpperCase();
@@ -40,6 +83,22 @@ async function getPlayer(req, res, suffix = '') {
     );
 
     const data = await response.json();
+
+        if (response.ok) {
+            if (Array.isArray(data)) {
+                for (const battle of data) {
+                    for (const player of battle.team || []) {
+                        indexPlayer(player);
+                    }
+                    for (const player of battle.opponent || []) {
+                        indexPlayer(player);
+                    }
+                }
+            } else {
+                indexPlayer(data);
+            }
+        }
+
     res.status(response.status).json(data);
   } catch (error) {
     res.status(502).json({
