@@ -3,7 +3,7 @@ const express = require('express');
 const app = express();
 
 const PORT = process.env.PORT || 3000;
-const API = 'https://api.clashroyale.com/v1';
+const API = 'https://proxy.royaleapi.dev/v1';
 
 app.get('/', (req, res) => {
   res.json({
