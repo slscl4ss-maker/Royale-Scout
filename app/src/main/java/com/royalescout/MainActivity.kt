@@ -5,109 +5,345 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.view.View
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
+import android.graphics.Color
+import android.graphics.BitmapFactory
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.widget.*
+import org.json.JSONObject
+import org.json.JSONArray
+import java.net.URL
+import java.net.HttpURLConnection
 
 class MainActivity : Activity() {
+
+    private val api = "https://royale-scout-api.onrender.com"
+    private lateinit var page: LinearLayout
+    private lateinit var result: LinearLayout
     private lateinit var tagInput: EditText
+    private lateinit var search: Button
+
+    private val bg = Color.rgb(12,18,32)
+    private val panel = Color.rgb(25,36,55)
+    private val blue = Color.rgb(45,99,220)
+    private val gold = Color.rgb(255,200,65)
+    private val muted = Color.rgb(155,170,195)
+
+    private fun dp(n: Int): Int =
+        (n * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(12).toFloat()
+        }
+
+    private fun label(
+        value: String,
+        size: Float = 16f,
+        color: Int = Color.WHITE,
+        bold: Boolean = false
+    ): TextView = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        setPadding(dp(4), dp(6), dp(4), dp(6))
+    }
+
+    private fun button(value: String, action: () -> Unit): Button =
+        Button(this).apply {
+            text = value
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = rounded(blue)
+            setOnClickListener { action() }
+        }
+
+    private fun section(): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(-1,-2).apply {
+                topMargin = dp(10)
+                bottomMargin = dp(10)
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.TOP
-            setPadding(28, 42, 28, 24)
-            setBackgroundColor(0xFF10131B.toInt())
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(bg)
+            fitsSystemWindows = true
         }
 
-        fun text(value: String, size: Float, color: Int, bold: Boolean = false) =
-            TextView(this).apply {
-                this.text = value
-                textSize = size
-                setTextColor(color)
-                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding(0, 0, 0, 14)
-            }
+        page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16),dp(24),dp(16),dp(24))
+        }
 
-        page.addView(text("ROYALE SCOUT", 26f, 0xFFFFFFFF.toInt(), true))
-        page.addView(text("Clash Royale player scout", 14f, 0xFF9BA7BC.toInt()))
-        page.addView(text("Поиск игрока", 18f, 0xFFFFFFFF.toInt(), true))
+        scroll.addView(page)
+        setContentView(scroll)
+
+        page.addView(label("ROYALE SCOUT",28f,gold,true))
+        page.addView(label("PLAYER INTELLIGENCE",12f,muted))
+
+        val inputPanel = section()
+        inputPanel.addView(label("Поиск игрока",20f,Color.WHITE,true))
 
         tagInput = EditText(this).apply {
-            hint = "Тег игрока, например #ABC123"
-            setHintTextColor(0xFF788398.toInt())
-            setTextColor(0xFFFFFFFF.toInt())
+            hint = "Тег игрока"
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
             setSingleLine(true)
-            setPadding(16, 12, 16, 12)
-            setBackgroundColor(0xFF202838.toInt())
+            setText(getPreferences(0).getString("lastTag",""))
         }
-        page.addView(tagInput, LinearLayout.LayoutParams(-1, -2))
 
-        val search = Button(this).apply {
-            text = "Проверить тег"
-            setOnClickListener {
-                val tag = tagInput.text.toString().trim().removePrefix("#").uppercase()
-                if (tag.isBlank() || !tag.matches(Regex("[0289PYLQGRJCUV]{3,15}"))) {
-                    Toast.makeText(this@MainActivity, "Проверь тег игрока", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Тег принят: #$tag. Подключение API будет добавлено следующим этапом.",
-                        Toast.LENGTH_LONG
-                    ).show()
+        inputPanel.addView(tagInput)
+
+        search = button("Найти игрока") {
+            loadPlayer()
+        }
+
+        inputPanel.addView(search)
+        page.addView(inputPanel)
+
+        result = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        page.addView(result)
+
+        val overlay = section()
+        overlay.addView(label("Плавающий ассистент",20f,Color.WHITE,true))
+
+        overlay.addView(button("Включить ассистента") {
+            enableOverlay()
+        })
+
+        overlay.addView(button("Остановить ассистента") {
+            stopService(Intent(this,ScoutOverlayService::class.java))
+        })
+
+        page.addView(overlay)
+        page.addView(label("Royale Scout 0.2.0",12f,muted))
+    }
+
+    private fun request(path: String): String {
+        val conn = URL(api + path).openConnection() as HttpURLConnection
+        conn.connectTimeout = 90000
+        conn.readTimeout = 90000
+        try {
+            val status = conn.responseCode
+            if (status != 200) {
+                throw Exception("HTTP $status")
+            }
+            return conn.inputStream.bufferedReader().use {
+                it.readText()
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun loadPlayer() {
+        val tag = tagInput.text.toString()
+            .trim().removePrefix("#").uppercase()
+
+        if (!tag.matches(Regex("[0289PYLQGRJCUV]{3,15}"))) {
+            Toast.makeText(this,"Проверь тег игрока",Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        search.isEnabled = false
+        result.removeAllViews()
+        result.addView(label("Загрузка данных...",16f,muted))
+
+        Thread {
+            try {
+                val player = JSONObject(request("/player/$tag"))
+
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        getPreferences(0).edit()
+                            .putString("lastTag",tag).apply()
+                        showPlayer(player)
+                        search.isEnabled = true
+                    }
+                }
+
+                try {
+                    val battles = JSONArray(request("/battlelog/$tag"))
+                    runOnUiThread {
+                        if (!isDestroyed && !isFinishing &&
+                            tagInput.text.toString().trim()
+                                .removePrefix("#").uppercase() == tag) {
+                            showBattles(battles)
+                        }
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        if (!isDestroyed && !isFinishing) {
+                            Toast.makeText(this,
+                                "История боёв недоступна",
+                                Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        result.removeAllViews()
+                        result.addView(label(
+                            "Ошибка: ${e.message}",16f,Color.RED))
+                        search.isEnabled = true
+                    }
                 }
             }
-        }
-        page.addView(search)
+        }.start()
+    }
 
-        page.addView(text(
-            "Плавающая кнопка поверх игры",
-            18f, 0xFFFFFFFF.toInt(), true
-        ))
-        page.addView(text(
-            "Для отображения поверх Clash Royale Android запросит отдельное разрешение.",
-            14f, 0xFF9BA7BC.toInt()
-        ))
+    private fun showPlayer(p: JSONObject) {
+        result.removeAllViews()
 
-        page.addView(Button(this).apply {
-            text = "Включить плавающую кнопку"
-            setOnClickListener { enableOverlay() }
-        })
-        page.addView(Button(this).apply {
-            text = "Остановить плавающую кнопку"
-            setOnClickListener {
-                stopService(Intent(this@MainActivity, ScoutOverlayService::class.java))
+        val profile = section()
+
+        profile.addView(label(p.optString("name"),26f,gold,true))
+        profile.addView(label(p.optString("tag"),14f,muted))
+
+        val wins = p.optInt("wins")
+        val losses = p.optInt("losses")
+        val total = wins + losses
+        val rate = if (total > 0) wins * 100.0 / total else 0.0
+
+        profile.addView(label("Кубки: ${p.optInt("trophies")}",24f,gold,true))
+        profile.addView(label("Рекорд: ${p.optInt("bestTrophies")}"))
+        profile.addView(label("Уровень короля: ${p.optInt("kingTowerLevel")}"))
+        profile.addView(label("Победы: $wins"))
+        profile.addView(label("Поражения: $losses"))
+        profile.addView(label("Win Rate: %.1f%%".format(rate)))
+        profile.addView(label("Клан: ${p.optJSONObject("clan")?.optString("name") ?: "Нет"}"))
+
+        result.addView(profile)
+
+        val deck = section()
+        deck.addView(label("Текущая колода",21f,Color.WHITE,true))
+
+        val cards = p.optJSONArray("currentDeck")
+
+        if (cards != null) {
+            var row: LinearLayout? = null
+            var cost = 0
+
+            for (i in 0 until cards.length()) {
+                val card = cards.getJSONObject(i)
+
+                if (i % 4 == 0) {
+                    row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                    }
+                    deck.addView(row)
+                }
+
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = android.view.Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0,-2,1f)
+                }
+
+                val image = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(-1,dp(90))
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+
+                cell.addView(image)
+
+                val name = label(card.optString("name"),11f)
+                name.gravity = android.view.Gravity.CENTER
+                cell.addView(name)
+
+                cell.addView(label(
+                    "Ур. ${card.optInt("level")}",11f,gold))
+
+                row?.addView(cell)
+
+                cost += card.optInt("elixirCost")
+
+                val url = card.optJSONObject("iconUrls")
+                    ?.optString("medium") ?: ""
+
+                if (url.startsWith("https://")) {
+                    Thread {
+                        try {
+                            val conn = URL(url).openConnection()
+                            conn.connectTimeout = 15000
+                            conn.readTimeout = 15000
+                            val bitmap = conn.getInputStream().use {
+                                BitmapFactory.decodeStream(it)
+                            }
+                            runOnUiThread {
+                                if (!isDestroyed) image.setImageBitmap(bitmap)
+                            }
+                        } catch (_: Exception) {}
+                    }.start()
+                }
             }
-        })
 
-        page.addView(text(
-            "Версия 0.1.0 • Начальная сборка интерфейса",
-            12f, 0xFF788398.toInt()
-        ))
-        page.addView(text(
-            "Важно: поиск по нику и получение данных игрока пока не подключены. Для официального Clash Royale API потребуется серверный прокси; секретный API-токен нельзя помещать в APK.",
-            13f, 0xFFFFC56D.toInt()
-        ))
+            if (cards.length() > 0) {
+                deck.addView(label(
+                    "Средний эликсир: %.1f".format(
+                        cost.toDouble()/cards.length()),16f,gold))
+            }
+        }
 
-        setContentView(page)
+        result.addView(deck)
+    }
+
+    private fun showBattles(battles: JSONArray) {
+        val history = section()
+        history.addView(label("Последние бои",21f,Color.WHITE,true))
+
+        for (i in 0 until minOf(10,battles.length())) {
+            val b = battles.getJSONObject(i)
+            val team = b.optJSONArray("team")?.optJSONObject(0)
+            val enemy = b.optJSONArray("opponent")?.optJSONObject(0)
+
+            val a = team?.optInt("crowns") ?: 0
+            val c = enemy?.optInt("crowns") ?: 0
+
+            val status = when {
+                a > c -> "ПОБЕДА"
+                a < c -> "ПОРАЖЕНИЕ"
+                else -> "НИЧЬЯ"
+            }
+
+            val color = when {
+                a > c -> Color.GREEN
+                a < c -> Color.rgb(255,90,90)
+                else -> muted
+            }
+
+            history.addView(label("$status  $a : $c",16f,color,true))
+            history.addView(label(
+                "Противник: ${enemy?.optString("name") ?: "Неизвестен"}",
+                14f,muted))
+        }
+
+        result.addView(history)
     }
 
     private fun enableOverlay() {
         if (Settings.canDrawOverlays(this)) {
-            startService(Intent(this, ScoutOverlayService::class.java))
+            startService(Intent(this,ScoutOverlayService::class.java))
         } else {
-            val intent = Intent(
+            startActivity(Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:$packageName")
-            )
-            startActivity(intent)
-            Toast.makeText(this, "Разреши показ поверх других приложений и вернись в Royale Scout", Toast.LENGTH_LONG).show()
+            ))
+            Toast.makeText(this,
+                "Разреши показ поверх других приложений",
+                Toast.LENGTH_LONG).show()
         }
     }
 }
