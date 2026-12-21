@@ -40,8 +40,112 @@ const dbReady = pool.query(`
     )
 `);
 
+
+const clanReady = dbReady.then(() => pool.query(`
+    CREATE TABLE IF NOT EXISTS clan_queue (
+        tag TEXT PRIMARY KEY,
+        scanned_at TIMESTAMPTZ
+    )
+`));
+
+clanReady.catch(e =>
+    console.error('Clan queue:', e.message)
+);
+
+async function queueClan(clan) {
+    if (!clan?.tag) return;
+
+    await clanReady;
+
+    await pool.query(`
+        INSERT INTO clan_queue (tag)
+        VALUES ($1)
+        ON CONFLICT (tag) DO NOTHING
+    `, [clan.tag]);
+}
+
+let clanBusy = false;
+
+async function indexClans() {
+    if (clanBusy) return;
+    if (!process.env.CLASH_API_TOKEN) return;
+
+    clanBusy = true;
+
+    try {
+        await clanReady;
+
+        const batch = await pool.query(`
+            SELECT tag FROM clan_queue
+            WHERE scanned_at IS NULL
+               OR scanned_at < NOW() - INTERVAL '7 days'
+            ORDER BY scanned_at ASC NULLS FIRST
+            LIMIT 10
+        `);
+
+        for (const clan of batch.rows) {
+            const r = await fetch(
+                API + '/clans/' +
+                encodeURIComponent(clan.tag) +
+                '/members?limit=50',
+                {
+                    headers: {
+                        Authorization: 'Bearer ' +
+                            process.env.CLASH_API_TOKEN
+                    },
+                    signal: AbortSignal.timeout(15000)
+                }
+            );
+
+            if (r.status === 404) {
+                await pool.query(
+                    'UPDATE clan_queue SET scanned_at = NOW() WHERE tag = $1',
+                    [clan.tag]
+                );
+                continue;
+            }
+
+            if (!r.ok) {
+                console.log('Clan HTTP:', r.status);
+                break;
+            }
+
+            const data = await r.json();
+
+            for (const member of data.items || []) {
+                await indexPlayer(member);
+            }
+
+            await pool.query(
+                'UPDATE clan_queue SET scanned_at = NOW() WHERE tag = $1',
+                [clan.tag]
+            );
+
+            console.log(
+                'Clan indexed:',
+                clan.tag,
+                data.items?.length || 0
+            );
+
+            await new Promise(
+                r => setTimeout(r, 3000)
+            );
+        }
+    } catch (e) {
+        console.error('Clan indexer:', e.message);
+    } finally {
+        clanBusy = false;
+    }
+}
+
 async function indexPlayer(player) {
     if (!player || !player.tag || !player.name) return;
+    try {
+        await queueClan(player.clan);
+    } catch (e) {
+        console.error('Queue clan:', e.message);
+    }
+
 
     await dbReady;
 
@@ -471,30 +575,11 @@ async function runIndexer() {
 }
 
 
-async function testRankings() {
-    try {
-        const r = await fetch(
-            API + '/locations/global/rankings/players?limit=5',
-            {
-                headers: {
-                    Authorization: 'Bearer ' +
-                        process.env.CLASH_API_TOKEN
-                },
-                signal: AbortSignal.timeout(15000)
-            }
-        );
-        console.log('TROPHY TEST HTTP:', r.status);
-        const data = await r.json();
-        console.log('TROPHY TEST ITEMS:', data.items?.length);
-        console.log('TROPHY TEST SAMPLE:', JSON.stringify(data.items?.[0] ?? data.reason ?? null));
-    } catch (e) {
-        console.log('TROPHY TEST ERROR:', e.message);
-    }
-}
-
 dbReady.then(() => {
-    setTimeout(testRankings, 10000);
     setTimeout(runIndexer, 15000);
+    setTimeout(indexClans, 30000);
+    setInterval(indexClans, 120000);
+
     setInterval(runIndexer, 60000);
     setTimeout(indexRankings, 5000);
     setTimeout(indexRegionalRankings, 60000);
