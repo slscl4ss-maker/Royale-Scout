@@ -195,6 +195,40 @@ let indexing = false;
 
 let rankingBusy = false;
 
+
+async function getRankingRegions() {
+    try {
+        const response = await fetch(
+            API + '/locations?limit=1000',
+            {
+                headers: {
+                    Authorization: 'Bearer ' +
+                        process.env.CLASH_API_TOKEN
+                },
+                signal: AbortSignal.timeout(15000)
+            }
+        );
+
+        if (!response.ok) {
+            console.log('Regions HTTP:', response.status);
+            return [];
+        }
+
+        const data = await response.json();
+
+        const regions = (data.items || [])
+            .filter(r => r.isCountry);
+
+        console.log('Ranking regions:', regions.length);
+
+        return regions;
+
+    } catch (error) {
+        console.error('Regions error:', error.message);
+        return [];
+    }
+}
+
 async function indexRankings() {
     if (rankingBusy) return;
     if (!process.env.CLASH_API_TOKEN) return;
@@ -308,6 +342,7 @@ dbReady.then(() => {
     setTimeout(runIndexer, 15000);
     setInterval(runIndexer, 120000);
     setTimeout(indexRankings, 5000);
+    setTimeout(getRankingRegions, 60000);
     setInterval(indexRankings, 1800000);
 
 
