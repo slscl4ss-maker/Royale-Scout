@@ -78,6 +78,24 @@ function normalizeName(name) {
     .replace(/ß/g, 'ss');
 }
 
+
+const fuzzyReady = dbReady.then(async () => {
+    await pool.query(
+        'CREATE EXTENSION IF NOT EXISTS pg_trgm'
+    );
+    await pool.query(`
+        CREATE INDEX IF NOT EXISTS players_name_trgm
+        ON players USING gin (
+            (regexp_replace(normalized_name,
+            '[[:space:]]+', '', 'g')) gin_trgm_ops
+        )
+    `);
+    return true;
+}).catch(error => {
+    console.error('Fuzzy search:', error.message);
+    return false;
+});
+
 app.get('/search', async (req, res) => {
     const q = normalizeName(
         String(req.query.name || '').trim()
@@ -92,7 +110,27 @@ app.get('/search', async (req, res) => {
     try {
         await dbReady;
 
-        const found = await pool.query(`
+        const fuzzy = await fuzzyReady;
+        const compact = q.replace(/\s+/g, '');
+        const found = fuzzy ? await pool.query(`
+            SELECT tag, name, trophies, clan
+            FROM players
+            WHERE
+                regexp_replace(normalized_name,
+                    '[[:space:]]+', '', 'g')
+                    LIKE '%' || $1 || '%'
+                OR regexp_replace(normalized_name,
+                    '[[:space:]]+', '', 'g') % $1
+            ORDER BY
+                (regexp_replace(normalized_name,
+                    '[[:space:]]+', '', 'g') = $1) DESC,
+                similarity(
+                    regexp_replace(normalized_name,
+                    '[[:space:]]+', '', 'g'), $1
+                ) DESC,
+                trophies DESC
+            LIMIT 30
+        `, [compact]) : await pool.query(`
             SELECT tag, name, trophies, clan
             FROM players
             WHERE strpos(normalized_name, $1) > 0
