@@ -13,23 +13,56 @@ app.get('/', (req, res) => {
 });
 
 
-const players = new Map();
+const { Pool } = require('pg');
 
-function indexPlayer(player) {
-    if (!player || !player.tag || !player.name) return;
-
-    players.set(player.tag, {
-        tag: player.tag,
-        name: player.name,
-        trophies: player.trophies ?? 0,
-        clan: player.clan?.name ?? null
-    });
-
-    if (players.size > 50000) {
-        players.delete(players.keys().next().value);
-    }
+if (!process.env.DATABASE_URL) {
+    throw new Error('DATABASE_URL not configured');
 }
 
+const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 5,
+    connectionTimeoutMillis: 10000
+});
+
+pool.on('error', () => {
+    console.error('PostgreSQL connection error');
+});
+
+const dbReady = pool.query(`
+    CREATE TABLE IF NOT EXISTS players (
+        tag TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        normalized_name TEXT NOT NULL,
+        trophies INTEGER DEFAULT 0,
+        clan TEXT,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+    )
+`);
+
+async function indexPlayer(player) {
+    if (!player || !player.tag || !player.name) return;
+
+    await dbReady;
+
+    await pool.query(`
+        INSERT INTO players
+        (tag, name, normalized_name, trophies, clan)
+        VALUES ($1, $2, $3, COALESCE($4, 0), $5)
+        ON CONFLICT (tag) DO UPDATE SET
+            name = EXCLUDED.name,
+            normalized_name = EXCLUDED.normalized_name,
+            trophies = COALESCE($4, players.trophies),
+            clan = COALESCE($5, players.clan),
+            updated_at = NOW()
+    `, [
+        player.tag,
+        player.name,
+        normalizeName(player.name),
+        player.trophies ?? null,
+        player.clan?.name ?? null
+    ]);
+}
 
 function normalizeName(name) {
   return String(name || '')
@@ -45,9 +78,10 @@ function normalizeName(name) {
     .replace(/ß/g, 'ss');
 }
 
-app.get('/search', (req, res) => {
-    const q = String(req.query.name || '')
-        .trim().toLowerCase();
+app.get('/search', async (req, res) => {
+    const q = normalizeName(
+        String(req.query.name || '').trim()
+    );
 
     if (q.length < 2 || q.length > 100) {
         return res.status(400).json({
@@ -55,19 +89,44 @@ app.get('/search', (req, res) => {
         });
     }
 
-    const results = [...players.values()]
-        .filter(p => normalizeName(p.name).includes(normalizeName(q)))
-        .sort((a, b) => b.trophies - a.trophies)
-        .slice(0, 30);
+    try {
+        await dbReady;
 
-    res.json({
-        totalIndexed: players.size,
-        results
-    });
+        const found = await pool.query(`
+            SELECT tag, name, trophies, clan
+            FROM players
+            WHERE strpos(normalized_name, $1) > 0
+            ORDER BY trophies DESC
+            LIMIT 30
+        `, [q]);
+
+        const count = await pool.query(
+            'SELECT COUNT(*)::int AS total FROM players'
+        );
+
+        res.json({
+            totalIndexed: count.rows[0].total,
+            results: found.rows
+        });
+    } catch (error) {
+        res.status(503).json({
+            error: 'Database unavailable'
+        });
+    }
 });
 
-app.get('/index/status', (req, res) => {
-    res.json({ players: players.size });
+app.get('/index/status', async (req, res) => {
+    try {
+        await dbReady;
+        const count = await pool.query(
+            'SELECT COUNT(*)::int AS total FROM players'
+        );
+        res.json({ players: count.rows[0].total });
+    } catch (error) {
+        res.status(503).json({
+            error: 'Database unavailable'
+        });
+    }
 });
 
 async function getPlayer(req, res, suffix = '') {
@@ -103,14 +162,14 @@ async function getPlayer(req, res, suffix = '') {
             if (Array.isArray(data)) {
                 for (const battle of data) {
                     for (const player of battle.team || []) {
-                        indexPlayer(player);
+                        await indexPlayer(player);
                     }
                     for (const player of battle.opponent || []) {
-                        indexPlayer(player);
+                        await indexPlayer(player);
                     }
                 }
             } else {
-                indexPlayer(data);
+                await indexPlayer(data);
             }
         }
 
@@ -130,6 +189,12 @@ app.get('/battlelog/:tag', (req, res) => {
   getPlayer(req, res, '/battlelog');
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Royale Scout API running on port ${PORT}`);
+dbReady.then(() => {
+    console.log('PostgreSQL connected');
+    app.listen(PORT, '0.0.0.0', () => {
+        console.log(`Royale Scout API running on port ${PORT}`);
+    });
+}).catch(() => {
+    console.error('PostgreSQL initialization failed');
+    process.exit(1);
 });
