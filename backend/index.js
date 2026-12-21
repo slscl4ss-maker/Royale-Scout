@@ -229,8 +229,100 @@ async function getRankingRegions() {
     }
 }
 
+
+let regionalBusy = false;
+let regionalCursor = 0;
+
+async function indexRegionalRankings() {
+    if (regionalBusy || rankingBusy) return;
+    if (!process.env.CLASH_API_TOKEN) return;
+
+    regionalBusy = true;
+
+    try {
+        const regions = await getRankingRegions();
+        if (!regions.length) return;
+
+        let total = 0;
+
+        for (let i = 0; i < 10; i++) {
+            const region = regions[
+                regionalCursor % regions.length
+            ];
+
+            const response = await fetch(
+                API + '/locations/' +
+                region.id +
+                '/pathoflegend/players?limit=200',
+                {
+                    headers: {
+                        Authorization: 'Bearer ' +
+                            process.env.CLASH_API_TOKEN
+                    },
+                    signal: AbortSignal.timeout(15000)
+                }
+            );
+
+            if (response.status === 429) {
+                console.log('Regional API rate limit');
+                break;
+            }
+
+            if (response.status >= 500) {
+                console.log('Regional API unavailable');
+                break;
+            }
+
+            if (response.status === 401 ||
+                response.status === 403) {
+                console.log('Regional API authorization error');
+                break;
+            }
+
+            if (response.ok) {
+                const data = await response.json();
+                const items = data.items || [];
+
+                for (const player of items) {
+                    await indexPlayer(player);
+                }
+
+                total += items.length;
+
+                console.log(
+                    'Region indexed:',
+                    region.name,
+                    items.length
+                );
+            } else {
+                console.log(
+                    'Region HTTP:',
+                    region.name,
+                    response.status
+                );
+            }
+
+            regionalCursor++;
+
+            await new Promise(
+                r => setTimeout(r, 3000)
+            );
+        }
+
+        console.log('Regional batch indexed:', total);
+
+    } catch (error) {
+        console.error(
+            'Regional indexer error:',
+            error.message
+        );
+    } finally {
+        regionalBusy = false;
+    }
+}
+
 async function indexRankings() {
-    if (rankingBusy) return;
+    if (rankingBusy || regionalBusy) return;
     if (!process.env.CLASH_API_TOKEN) return;
 
     rankingBusy = true;
@@ -342,7 +434,8 @@ dbReady.then(() => {
     setTimeout(runIndexer, 15000);
     setInterval(runIndexer, 120000);
     setTimeout(indexRankings, 5000);
-    setTimeout(getRankingRegions, 60000);
+    setTimeout(indexRegionalRankings, 60000);
+    setInterval(indexRegionalRankings, 300000);
     setInterval(indexRankings, 1800000);
 
 
