@@ -32,10 +32,17 @@ function indexPlayer(player) {
 
 
 function normalizeName(name) {
-    return String(name || '')
-        .normalize('NFKD')
-        .replace(/\p{M}/gu, '')
-        .toLowerCase();
+  return String(name || '')
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[\uA7A8\uA7A9]/g, 's')
+    .replace(/ł/g, 'l')
+    .replace(/ø/g, 'o')
+    .replace(/đ/g, 'd')
+    .replace(/æ/g, 'ae')
+    .replace(/œ/g, 'oe')
+    .replace(/ß/g, 'ss');
 }
 
 app.get('/search', (req, res) => {
