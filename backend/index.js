@@ -192,6 +192,52 @@ app.get('/battlelog/:tag', (req, res) => {
 
 let indexing = false;
 
+
+let rankingBusy = false;
+
+async function indexRankings() {
+    if (rankingBusy) return;
+    if (!process.env.CLASH_API_TOKEN) return;
+
+    rankingBusy = true;
+
+    try {
+        const response = await fetch(
+            API + '/locations/global/rankings/players?limit=200',
+            {
+                headers: {
+                    Authorization: 'Bearer ' +
+                        process.env.CLASH_API_TOKEN
+                },
+                signal: AbortSignal.timeout(15000)
+            }
+        );
+
+        if (!response.ok) {
+            console.log('Rankings HTTP:', response.status);
+            return;
+        }
+
+        const data = await response.json();
+
+        if (!Array.isArray(data.items)) {
+            console.log('Rankings unexpected response');
+            return;
+        }
+
+        for (const player of data.items) {
+            await indexPlayer(player);
+        }
+
+        console.log('Rankings indexed:', data.items.length);
+
+    } catch (error) {
+        console.error('Rankings error:', error.message);
+    } finally {
+        rankingBusy = false;
+    }
+}
+
 async function runIndexer() {
     if (indexing) return;
     if (!process.env.CLASH_API_TOKEN) return;
@@ -261,6 +307,9 @@ async function runIndexer() {
 dbReady.then(() => {
     setTimeout(runIndexer, 15000);
     setInterval(runIndexer, 120000);
+    setTimeout(indexRankings, 5000);
+    setInterval(indexRankings, 1800000);
+
 
     console.log('PostgreSQL connected');
     app.listen(PORT, '0.0.0.0', () => {
