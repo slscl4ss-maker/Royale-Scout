@@ -189,7 +189,79 @@ app.get('/battlelog/:tag', (req, res) => {
   getPlayer(req, res, '/battlelog');
 });
 
+
+let indexing = false;
+
+async function runIndexer() {
+    if (indexing) return;
+    if (!process.env.CLASH_API_TOKEN) return;
+
+    indexing = true;
+
+    try {
+        await dbReady;
+
+        await pool.query(`
+            ALTER TABLE players
+            ADD COLUMN IF NOT EXISTS scanned_at TIMESTAMPTZ
+        `);
+
+        const batch = await pool.query(`
+            SELECT tag FROM players
+            ORDER BY scanned_at ASC NULLS FIRST
+            LIMIT 10
+        `);
+
+        for (const player of batch.rows) {
+            const response = await fetch(
+                API + '/players/' +
+                encodeURIComponent(player.tag) +
+                '/battlelog',
+                {
+                    headers: {
+                        Authorization: 'Bearer ' +
+                            process.env.CLASH_API_TOKEN
+                    },
+                    signal: AbortSignal.timeout(10000)
+                }
+            );
+
+            if (!response.ok) {
+                console.log('Indexer HTTP:', response.status);
+                break;
+            }
+
+            const battles = await response.json();
+
+            for (const battle of battles) {
+                for (const member of [
+                    ...(battle.team || []),
+                    ...(battle.opponent || [])
+                ]) {
+                    await indexPlayer(member);
+                }
+            }
+
+            await pool.query(
+                'UPDATE players SET scanned_at = NOW() WHERE tag = $1',
+                [player.tag]
+            );
+
+            await new Promise(r => setTimeout(r, 2000));
+        }
+
+        console.log('Indexer batch completed');
+    } catch (error) {
+        console.error('Indexer error:', error.message);
+    } finally {
+        indexing = false;
+    }
+}
+
 dbReady.then(() => {
+    setTimeout(runIndexer, 15000);
+    setInterval(runIndexer, 120000);
+
     console.log('PostgreSQL connected');
     app.listen(PORT, '0.0.0.0', () => {
         console.log(`Royale Scout API running on port ${PORT}`);
