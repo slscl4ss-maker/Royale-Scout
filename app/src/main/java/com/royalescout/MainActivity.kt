@@ -406,7 +406,15 @@ class MainActivity : Activity() {
 
     private fun enableOverlay() {
         if (Settings.canDrawOverlays(this)) {
-            startService(Intent(this,ScoutOverlayService::class.java))
+            
+val manager = getSystemService(
+    android.content.Context.MEDIA_PROJECTION_SERVICE
+) as android.media.projection.MediaProjectionManager
+
+startActivityForResult(
+    manager.createScreenCaptureIntent(), 501
+)
+
         } else {
             startActivity(Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -417,4 +425,31 @@ class MainActivity : Activity() {
                 Toast.LENGTH_LONG).show()
         }
     }
+
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        super.onActivityResult(
+            requestCode, resultCode, data
+        )
+
+        if (requestCode == 501 &&
+            resultCode == RESULT_OK &&
+            data != null
+        ) {
+            val service = Intent(
+                this, ScoutOverlayService::class.java
+            )
+
+            service.putExtra(
+                "captureResultCode", resultCode
+            )
+            service.putExtra("captureData", data)
+
+            startForegroundService(service)
+        }
+    }
+
 }
