@@ -203,7 +203,7 @@ async function indexRankings() {
 
     try {
         const response = await fetch(
-            API + '/locations/global/rankings/players?limit=200',
+            API + '/locations/global/pathoflegend/players?limit=200',
             {
                 headers: {
                     Authorization: 'Bearer ' +
