@@ -94,7 +94,7 @@ class MainActivity : Activity() {
         inputPanel.addView(label("Поиск игрока",20f,Color.WHITE,true))
 
         tagInput = EditText(this).apply {
-            hint = "Тег игрока"
+            hint = "Никнейм или тег"
             setTextColor(Color.WHITE)
             setHintTextColor(muted)
             setSingleLine(true)
@@ -147,7 +147,78 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun searchByName(name: String) {
+        search.isEnabled = false
+        result.removeAllViews()
+        result.addView(label("Поиск игроков...",16f,muted))
+
+        Thread {
+            try {
+                val query = java.net.URLEncoder.encode(name,"UTF-8")
+                val data = JSONObject(request("/search?name=$query"))
+                val players = data.getJSONArray("results")
+
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        result.removeAllViews()
+                        search.isEnabled = true
+
+                        if (players.length() == 0) {
+                            result.addView(label(
+                                "Игроки не найдены в базе",16f,muted))
+                        } else {
+                            result.addView(label(
+                                "Найдено: "+players.length(),18f,gold))
+
+                            for (i in 0 until players.length()) {
+                                val player = players.getJSONObject(i)
+                                val tag = player.optString("tag")
+                                val title = player.optString("name")
+                                val trophies = player.optInt("trophies")
+                                val clan = player.optString("clan","")
+
+                                val item = label(
+                                    "$title\\n$tag | Кубки: $trophies\\n$clan",
+                                    16f,android.graphics.Color.WHITE)
+
+                                item.setPadding(16,24,16,24)
+                                item.setOnClickListener {
+                                    tagInput.setText(tag)
+                                    loadPlayer()
+                                }
+                                result.addView(item)
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        search.isEnabled = true
+                        result.removeAllViews()
+                        result.addView(label(
+                            "Ошибка поиска: "+e.message,16f,muted))
+                    }
+                }
+            }
+        }.start()
+    }
+
     private fun loadPlayer() {
+        val query = tagInput.text.toString().trim()
+
+        if (!query.startsWith("#") &&
+            !query.uppercase().matches(Regex("[0289PYLQGRJCUV]{3,15}"))) {
+            if (query.length in 2..100) {
+                searchByName(query)
+            } else {
+                Toast.makeText(this,
+                    "Введите никнейм или тег",
+                    Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+
         val tag = tagInput.text.toString()
             .trim().removePrefix("#").uppercase()
 
