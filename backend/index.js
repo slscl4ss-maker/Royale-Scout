@@ -59,7 +59,9 @@ async function indexPlayer(player) {
         player.tag,
         player.name,
         normalizeName(player.name),
-        player.trophies ?? null,
+        player.trophies ??
+            player.startingTrophies ??
+            null,
         player.clan?.name ?? null
     ]);
 }
@@ -468,7 +470,30 @@ async function runIndexer() {
     }
 }
 
+
+async function testRankings() {
+    try {
+        const r = await fetch(
+            API + '/locations/global/rankings/players?limit=5',
+            {
+                headers: {
+                    Authorization: 'Bearer ' +
+                        process.env.CLASH_API_TOKEN
+                },
+                signal: AbortSignal.timeout(15000)
+            }
+        );
+        console.log('TROPHY TEST HTTP:', r.status);
+        const data = await r.json();
+        console.log('TROPHY TEST ITEMS:', data.items?.length);
+        console.log('TROPHY TEST SAMPLE:', JSON.stringify(data.items?.[0] ?? data.reason ?? null));
+    } catch (e) {
+        console.log('TROPHY TEST ERROR:', e.message);
+    }
+}
+
 dbReady.then(() => {
+    setTimeout(testRankings, 10000);
     setTimeout(runIndexer, 15000);
     setInterval(runIndexer, 60000);
     setTimeout(indexRankings, 5000);
