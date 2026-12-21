@@ -381,7 +381,7 @@ async function runIndexer() {
         const batch = await pool.query(`
             SELECT tag FROM players
             ORDER BY scanned_at ASC NULLS FIRST
-            LIMIT 10
+            LIMIT 30
         `);
 
         for (const player of batch.rows) {
@@ -432,7 +432,7 @@ async function runIndexer() {
 
 dbReady.then(() => {
     setTimeout(runIndexer, 15000);
-    setInterval(runIndexer, 120000);
+    setInterval(runIndexer, 60000);
     setTimeout(indexRankings, 5000);
     setTimeout(indexRegionalRankings, 60000);
     setInterval(indexRegionalRankings, 300000);
